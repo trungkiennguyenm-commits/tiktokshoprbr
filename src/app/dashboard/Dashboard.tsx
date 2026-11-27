@@ -1142,6 +1142,15 @@ export type SkuAgg = {
   gia_goc_tb: number; gia_ban_tb: number; gia_khach_tra_tb: number
   seller_disc_tb: number; platform_disc_tb: number
   pct_seller_disc: number; pct_platform_disc: number
+  /** Voucher sàn trên GIÁ SAU VOUCHER SELLER — đây mới là tỷ lệ TikTok thật
+   *  sự áp. Đã kiểm trên đơn: Qrevo 2 Pro (niêm yết 17,99tr) và F25 Ultra
+   *  Steam Gen 2 (18,99tr) cùng về 15,29tr sau voucher seller, và cùng nhận
+   *  voucher sàn 3.363.800đ = đúng 22,00% của 15,29tr. Giá niêm yết khác
+   *  nhau mà voucher giống hệt nhau, nên mẫu số là giá sau seller.
+   *
+   *  pct_platform_disc (trên giá niêm yết) KHÔNG bỏ đi: chỉ nó mới cộng
+   *  được với pct_seller_disc ra tổng chiết khấu. Hai cột, hai câu hỏi. */
+  pct_platform_sau_seller: number
   gio_huy_tb: number | null; gio_huy_trung_vi: number | null
   /** Trợ giá sàn rơi vào đơn không huỷ — tiền thật sự nhận được. */
   valid_sub: number
@@ -1207,6 +1216,7 @@ function aggSku(rows: SkuPeriod[]): SkuAgg[] {
       platform_disc_tb: Math.round(a.platform_disc_tong / q),
       pct_seller_disc: p1(a.seller_disc_tong, a.gia_goc_tong),
       pct_platform_disc: p1(a.platform_disc_tong, a.gia_goc_tong),
+      pct_platform_sau_seller: p1(a.platform_disc_tong, a.gia_goc_tong - a.seller_disc_tong),
       gio_huy_tb: a.sl_co_lapse ? Math.round(a.gio_huy_tong / a.sl_co_lapse) : null,
       gio_huy_trung_vi: a.median_don,
       valid_sub: a.valid_sub,
@@ -6426,7 +6436,8 @@ export default function Dashboard({
                     <Th k="gia_ban_tb" cur={sortKey} set={setSortKey}>After seller disc.</Th>
                     <Th k="gia_khach_tra_tb" cur={sortKey} set={setSortKey}>Customer paid</Th>
                     <Th k="pct_seller_disc" cur={sortKey} set={setSortKey}>Seller disc. %</Th>
-                    <Th k="pct_platform_disc" cur={sortKey} set={setSortKey}>Platform disc. %</Th>
+                    <Th k="pct_platform_disc" cur={sortKey} set={setSortKey}>Platform % of list</Th>
+                    <Th k="pct_platform_sau_seller" cur={sortKey} set={setSortKey}>Platform % of post-seller</Th>
                     <Th k="gio_huy_tb" cur={sortKey} set={setSortKey}>Lapse (avg)</Th>
                     <th className="n">Lapse (median)</th>
                   </tr></thead>
@@ -6478,6 +6489,7 @@ export default function Dashboard({
                                 <td className="n muted">{n0(s.gia_khach_tra_tb)}</td>
                                 <td className="n">{pct(s.pct_seller_disc)}</td>
                                 <td className="n muted">{pct(s.pct_platform_disc)}</td>
+                                <td className="n"><b>{pct(s.pct_platform_sau_seller)}</b></td>
                                 <td className="n">{s.gio_huy_tb != null ? `${s.gio_huy_tb}h` : '—'}</td>
                                 <td className="n muted">
                                   {s.gio_huy_trung_vi != null ? `${Math.round(s.gio_huy_trung_vi)}h` : '—'}
@@ -8460,14 +8472,23 @@ export default function Dashboard({
 
             <section id="s9-8">
               <h2><span className="hno">9.8</span>Discount rates per day</h2>
-              <p className="sub">Both as a percentage of list price, so they are directly comparable.</p>
+              <p className="sub">
+                The two <b>of list price</b> columns share one denominator, so they add up to the
+                total. The last platform column uses the price <b>after the seller voucher</b>
+                &mdash; that is the rate TikTok actually applies, and the one to read when asking
+                how deep the platform is subsidising on a given day.
+              </p>
               <div className="tablewrap">
                 <table>
                   <thead><tr>
                     <th>Period</th><th className="n">List price</th>
-                    <th className="n">Seller disc.</th><th className="n">Seller %</th>
-                    <th className="n">Platform disc.</th><th className="n">Platform %</th>
-                    <th className="n">Total disc. %</th><th className="n">Seller share of disc.</th>
+                    <th className="n">Seller disc.</th>
+                    <th className="n">Seller %<div className="uhint">of list</div></th>
+                    <th className="n">Platform disc.</th>
+                    <th className="n">Platform %<div className="uhint">of list</div></th>
+                    <th className="n">Platform %<div className="uhint">of post-seller</div></th>
+                    <th className="n">Total disc. %<div className="uhint">of list</div></th>
+                    <th className="n">Seller share of disc.</th>
                   </tr></thead>
                   <tbody>
                     {dayShown.map((r) => (
@@ -8478,6 +8499,7 @@ export default function Dashboard({
                         <td className="n"><b>{pct(p1(r.seller_disc, r.gia_goc))}</b></td>
                         <td className="n muted">{bn(r.platform_disc)}</td>
                         <td className="n muted">{pct(p1(r.platform_disc, r.gia_goc))}</td>
+                        <td className="n"><b>{pct(p1(r.platform_disc, r.gia_goc - r.seller_disc))}</b></td>
                         <td className="n">{pct(p1(r.seller_disc + r.platform_disc, r.gia_goc))}</td>
                         <td className="n">{pct(p1(r.seller_disc, r.seller_disc + r.platform_disc))}</td>
                       </tr>
@@ -8485,7 +8507,19 @@ export default function Dashboard({
                   </tbody>
                 </table>
               </div>
-              <p className="foot">Money in VND bn.</p>
+              <p className="foot">
+                Money in VND bn. The two platform columns differ by roughly 1,25&ndash;1,3&times;
+                because the seller voucher comes off first and shrinks the base the platform
+                discounts from.
+              </p>
+              <div className="note warn">
+                <b>A daily average mixes two different voucher mechanics.</b> Some platform
+                vouchers are a percentage of the post-seller price &mdash; those land on round
+                rates like 20%, 22% or 25%. The rest are fixed amounts (1,0mn, 1,5mn, 2,5mn,
+                4,0mn and so on) and hit a cap, so their rate is whatever the order size makes
+                it. A day whose post-seller rate sits well below 20% is usually not a shallower
+                offer: it is a day whose baskets were large enough to hit the cap.
+              </div>
             </section>
 
             <section id="s9-9">
@@ -8495,8 +8529,10 @@ export default function Dashboard({
                   <thead><tr>
                     <th>Model</th><th>Band</th><th className="n">List price</th><th className="n">After seller disc.</th>
                     <th className="n">Seller disc. (VND)</th><th className="n">Seller disc. %</th>
-                    <th className="n">Platform disc. (VND)</th><th className="n">Platform disc. %</th>
-                    <th className="n">Total disc. %</th><th className="n">Gross pcs</th>
+                    <th className="n">Platform disc. (VND)</th>
+                    <th className="n">Platform disc. %<div className="uhint">of list</div></th>
+                    <th className="n">Platform %<div className="uhint">of post-seller</div></th>
+                    <th className="n">Total disc. %<div className="uhint">of list</div></th><th className="n">Gross pcs</th>
                     <th className="n">Valid subsidy</th><th className="n">Valid % of Seller NMV</th>
                     <th className="n">Capture rate</th>
                   </tr></thead>
@@ -8514,6 +8550,7 @@ export default function Dashboard({
                         <td className="n"><b>{pct(s.pct_seller_disc)}</b></td>
                         <td className="n muted">{n0(s.platform_disc_tb)}</td>
                         <td className="n muted">{pct(s.pct_platform_disc)}</td>
+                        <td className="n"><b>{pct(s.pct_platform_sau_seller)}</b></td>
                         <td className="n">{pct(Math.round((s.pct_seller_disc + s.pct_platform_disc) * 10) / 10)}</td>
                         <td className="n">{n0(s.so_luong)}</td>
                         <td className="n"><b>{mn(s.valid_sub)}m</b></td>
