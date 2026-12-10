@@ -784,10 +784,10 @@ ct: 'DDAY = double date (4/4, 5/5 … 9/9) · D-3…D-1 before it · D+1…D+3 a
     mo_ta: 'Ad spend is money we paid, so it can sit beside Seller NMV. Anything TikTok attributes to its own ads cannot.',
     terms: [
       {
-        ten: 'ATR — ad take rate',
-        dinh_nghia: 'Share of recognised revenue eaten by advertising.',
-        ct: 'Total ad spend ÷ Seller NMV',
-        ghi_chu: 'Both sides are real money: spend we were billed for, revenue on orders that were not cancelled. This is the number to bring to a budget conversation. It is NOT ROAS — the denominator is all sales, including organic.',
+        ten: 'ATR — ad take rate (GMV Max)',
+        dinh_nghia: 'Share of recognised revenue eaten by GMV Max advertising.',
+        ct: 'GMV Max spend (LGM + PGM) ÷ Seller NMV',
+        ghi_chu: 'Kiên set this on 10 Dec 2026: the numerator is GMV Max only. C-Ads and branding are left out because TikTok attributes no revenue to them at all, so putting them on top would charge the denominator for spend it never earned. Both sides are still real money: spend we were billed for, revenue on orders that were not cancelled. It is NOT ROAS — the denominator is all sales, including organic. Total spend, C-Ads included, still appears in its own column on sheets 8.5 and 8.6.',
       },
       {
         ten: 'LGM / PGM',
@@ -2745,12 +2745,17 @@ export default function Dashboard({
   /** Toàn bộ tab Advertising tính bằng USD. ATR là tỷ lệ nên không đổi khi
    *  đổi đơn vị — tử và mẫu cùng quy đổi bằng một tỷ giá. */
   const adsTotals = useMemo(() => {
-    const t = { cost: 0, lgm: 0, pgm: 0, cads: 0, orders: 0, gmv: 0, nmv: 0 }
+    const t = { cost: 0, gmvmax: 0, lgm: 0, pgm: 0, cads: 0, orders: 0, gmv: 0, nmv: 0 }
     for (const r of adsDays) {
       t.cost += Number(r.ads_cost_usd || 0)
       t.lgm += Number(r.lgm_usd || 0)
       t.pgm += Number(r.pgm_usd || 0)
       t.cads += Number(r.cads_usd || 0)
+      // ATR chi dung tien GMV Max (LGM + PGM). C-Ads khong duoc quy doi doanh
+      // thu nao ca, nen de no vao tu so la tinh mot khoan chi khong co dong
+      // doanh thu nao doi ung — ATR bi thoi len ma khong noi len dieu gi.
+      // `cost` van la TONG chi tieu, dung cho o "Ad spend" va cac ty trong.
+      t.gmvmax += Number(r.lgm_usd || 0) + Number(r.pgm_usd || 0)
       t.orders += Number(r.ads_orders || 0)
       t.gmv += Number(r.gmv_usd || 0)
       t.nmv += Number(r.nmv_usd || 0)
@@ -2776,10 +2781,29 @@ export default function Dashboard({
     return Array.from(map.values()).sort((a, b) => a.ky.localeCompare(b.ky))
   }, [adsMonthly, goodMonths])
 
-  /** Chi tiêu quảng cáo theo tháng (USD), để tab MoM Summary lấy ra một con số. */
+  /** Chi tiêu quảng cáo theo tháng (USD), để tab MoM Summary lấy ra một con số.
+   *  Đây là TỔNG chi tiêu, dùng cho ô "Ad spend". */
   const adsByMonth = useMemo(() => {
     const m = new Map<string, number>()
     for (const r of adsMonthly) {
+      const k = String(r.thang).slice(0, 7)
+      m.set(k, (m.get(k) ?? 0) + Number(r.cost_usd || 0))
+    }
+    return m
+  }, [adsMonthly])
+
+  /** Chỉ tiền GMV Max (LGM + PGM) theo tháng — mẫu số duy nhất được dùng cho
+   *  ATR. Kiên chốt ngày 10/12/2026: ATR chỉ tính GMV Max.
+   *
+   *  Lý do nó đúng: C-Ads / branding chạy trên tài khoản auction và KHÔNG
+   *  được TikTok quy doanh thu về đơn nào. Gộp nó vào tử số là đem một khoản
+   *  chi không có doanh thu đối ứng chia cho doanh thu của loại ads khác.
+   *  Phần C-Ads dao động 0,8%–8,9% chi tiêu tuỳ tháng (T10/26 nặng nhất), nên
+   *  khác biệt lên tới 2,2 điểm phần trăm — đủ để đổi kết luận. */
+  const adsGmvMaxByMonth = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of adsMonthly) {
+      if (r.promotion_type !== 'LIVE_GMV_MAX' && r.promotion_type !== 'PRODUCT_GMV_MAX') continue
       const k = String(r.thang).slice(0, 7)
       m.set(k, (m.get(k) ?? 0) + Number(r.cost_usd || 0))
     }
@@ -2794,6 +2818,16 @@ export default function Dashboard({
     for (const r of adsVs) {
       const hit = byMonth ? keys.has(`${r.ngay.slice(0, 7)}-01`) : keys.has(r.ngay)
       if (hit) cost += Number(r.ads_cost_usd || 0)
+    }
+    return cost
+  }, [adsVs, keys, byMonth])
+
+  /** Cùng khoảng lọc, nhưng chỉ tiền GMV Max — dùng cho ATR. */
+  const adsSpanGmvMaxUsd = useMemo(() => {
+    let cost = 0
+    for (const r of adsVs) {
+      const hit = byMonth ? keys.has(`${r.ngay.slice(0, 7)}-01`) : keys.has(r.ngay)
+      if (hit) cost += Number(r.lgm_usd || 0) + Number(r.pgm_usd || 0)
     }
     return cost
   }, [adsVs, keys, byMonth])
@@ -3406,14 +3440,16 @@ export default function Dashboard({
     return keep.map((k) => {
       const sale = momRows.find((r) => r.ky.slice(0, 7) === k)
       const nmv = (sale?.nmv ?? 0) / FX
-      const cost = adsByMonth.get(k) ?? 0
+      // Chỉ tiền GMV Max: cột và đường ATR phải cùng một tử số, nếu không
+      // hình vẽ và con số nói hai chuyện khác nhau.
+      const cost = adsGmvMaxByMonth.get(k) ?? 0
       // Cột = Seller NMV, tách thành tiền ads và phần còn lại. Hai phần cộng
       // lại đúng bằng NMV, và tỷ lệ phần ads trên cả cột CHÍNH LÀ ATR — nên
       // đường ATR và hình dạng cột nói cùng một chuyện.
       const rest = Math.max(0, nmv - cost)
       return { ky: `${k}-01`, nmv, cost, rest, atr: nmv > 0 ? p1(cost, nmv) : null }
     })
-  }, [goodMonths, momRows, adsByMonth, FX])
+  }, [goodMonths, momRows, adsGmvMaxByMonth, FX])
 
   const momSkus = useMemo(
     () => skuMonthly
@@ -4455,18 +4491,19 @@ export default function Dashboard({
      luôn chạy theo tháng, chỉ nghe bộ lọc chip tháng. */
   const chartRevAtr = (no: string) => (
     <section>
-      <h2><span className="hno">{no}</span>Seller NMV, ad spend and ATR by month — {monthNote}</h2>
+      <h2><span className="hno">{no}</span>Seller NMV, GMV Max spend and ATR by month — {monthNote}</h2>
       <p className="sub">
-        Column height is Seller NMV, split into what advertising cost and what was left after it.
-        The two parts add up to Seller NMV, so the coloured share of each column IS the ATR drawn
-        on the red line. All figures in USD.
+        Column height is Seller NMV, split into what <b>GMV Max</b> advertising cost and what was
+        left after it. The two parts add up to Seller NMV, so the coloured share of each column IS
+        the ATR drawn on the red line. C-Ads and branding are excluded &mdash; see the note below.
+        All figures in USD.
       </p>
       <ComboChart
         data={adsRevMonths.map((m) => ({ ky: m.ky, a: m.cost, b: m.rest }))}
-        names={['Ad spend', 'Seller NMV after ads']}
+        names={['GMV Max spend', 'Seller NMV after ads']}
         colors={['var(--c2)', 'var(--c1-soft)']}
         lines={[{
-          ten: 'ATR (right axis)',
+          ten: 'ATR, GMV Max (right axis)',
           color: 'var(--bad)', truc: 'pct',
           vals: adsRevMonths.map((m) => m.atr),
           showVals: true,
@@ -4479,9 +4516,9 @@ export default function Dashboard({
           return (
             <><b>{mmyy(d.ky)}</b><br />
               Seller NMV {usd(m.nmv)}<br />
-              · ad spend {usd(m.cost)}<br />
+              · GMV Max spend {usd(m.cost)}<br />
               · left after ads {usd(m.rest)}<br />
-              ATR {pct(m.atr)}</>
+              ATR (GMV Max) {pct(m.atr)}</>
           )
         }}
       />
@@ -4491,10 +4528,10 @@ export default function Dashboard({
             <th>Month</th>
             <th className="n">Seller NMV</th>
             <th className="n">MoM</th>
-            <th className="n">Ad spend</th>
+            <th className="n">GMV Max spend</th>
             <th className="n">MoM</th>
             <th className="n">Left after ads</th>
-            <th className="n">ATR</th>
+            <th className="n">ATR<div className="uhint">GMV Max</div></th>
             <th className="n">vs prev</th>
           </tr></thead>
           <tbody>
@@ -4524,7 +4561,7 @@ export default function Dashboard({
         </table>
       </div>
       <p className="foot">
-        All figures in USD at the stored FX rate. <b>ATR</b> is ad spend ÷ Seller NMV — the share of
+        All figures in USD at the stored FX rate. <b>ATR</b> is GMV Max spend ÷ Seller NMV — the share of
         revenue that went back to TikTok as media. The two MoM columns move the amounts; <b>vs
         prev</b> moves the <i>rate</i> in percentage points, which is the one that says whether the
         account is getting more or less efficient — spend can rise and ATR still fall if revenue
@@ -4539,25 +4576,27 @@ export default function Dashboard({
      một tháng là cả hai biểu đồ co lại thành đúng MỘT cột — nhìn vô nghĩa. */
   const chartRevAtrDay = (no: string) => (
     <section>
-      <h2><span className="hno">{no}</span>Seller NMV, ad spend and ATR — {dayNote}</h2>
+      <h2><span className="hno">{no}</span>Seller NMV, GMV Max spend and ATR — {dayNote}</h2>
       <p className="sub">
-        Column height is Seller NMV for the day, split into what advertising cost and what was left
-        after it. The two parts add up to Seller NMV, so the coloured share of each column IS the
-        ATR drawn on the red line. All figures in USD.
+        Column height is Seller NMV for the day, split into what <b>GMV Max</b> advertising cost and
+        what was left after it. The two parts add up to Seller NMV, so the coloured share of each
+        column IS the ATR drawn on the red line. All figures in USD.
       </p>
       <ComboChart
         data={adsDays.map((r) => {
-          const cost = Number(r.ads_cost_usd || 0)
+          const cost = Number(r.lgm_usd || 0) + Number(r.pgm_usd || 0)
           const nmv = Number(r.nmv_usd || 0)
           return { ky: r.ngay, a: cost, b: Math.max(0, nmv - cost) }
         })}
-        names={['Ad spend', 'Seller NMV after ads']}
+        names={['GMV Max spend', 'Seller NMV after ads']}
         colors={['var(--c2)', 'var(--c1-soft)']}
         lines={[{
-          ten: 'ATR (right axis)',
+          ten: 'ATR, GMV Max (right axis)',
           color: 'var(--bad)', truc: 'pct',
           vals: adsDays.map((r) =>
-            (Number(r.nmv_usd || 0) > 0 ? p1(Number(r.ads_cost_usd || 0), Number(r.nmv_usd)) : null)),
+            (Number(r.nmv_usd || 0) > 0
+              ? p1(Number(r.lgm_usd || 0) + Number(r.pgm_usd || 0), Number(r.nmv_usd))
+              : null)),
           showVals: true,
           fmtVal: (v) => `${v}%`,
         }]}
@@ -4565,14 +4604,15 @@ export default function Dashboard({
         tip={(d, i) => {
           const r = adsDays[i]
           if (!r) return null
-          const cost = Number(r.ads_cost_usd || 0)
+          const cost = Number(r.lgm_usd || 0) + Number(r.pgm_usd || 0)
           const nmv = Number(r.nmv_usd || 0)
           return (
             <><b>{ddmm(d.ky)}</b><br />
               Seller NMV {usd(nmv)}<br />
-              · ad spend {usd(cost)}<br />
+              · GMV Max spend {usd(cost)}<br />
               · left after ads {usd(Math.max(0, nmv - cost))}<br />
-              ATR {pct(nmv > 0 ? p1(cost, nmv) : null)}</>
+              ATR (GMV Max) {pct(nmv > 0 ? p1(cost, nmv) : null)}<br />
+              <span className="muted">C-Ads {usd(Number(r.cads_usd || 0))} — not in ATR</span></>
           )
         }}
       />
@@ -5446,12 +5486,12 @@ export default function Dashboard({
                         sub={ppText(subShare(c), subShare(p))} />
                       <Tile label="Ad spend" value={usd(adsByMonth.get(c.ky.slice(0, 7)) ?? 0)} unit=" USD"
                         sub={deltaText(delta(adsByMonth.get(c.ky.slice(0, 7)), p && adsByMonth.get(p.ky.slice(0, 7))), 'month')} />
-                      <Tile label="ATR — ad take rate"
-                        value={pct(p1(adsByMonth.get(c.ky.slice(0, 7)) ?? 0, c.nmv / FX))}
-                        tone={p1(adsByMonth.get(c.ky.slice(0, 7)) ?? 0, c.nmv / FX) > 25 ? 'bad' : 'ok'}
+                      <Tile label="ATR — ad take rate (GMV Max)"
+                        value={pct(p1(adsGmvMaxByMonth.get(c.ky.slice(0, 7)) ?? 0, c.nmv / FX))}
+                        tone={p1(adsGmvMaxByMonth.get(c.ky.slice(0, 7)) ?? 0, c.nmv / FX) > 25 ? 'bad' : 'ok'}
                         sub={ppText(
-                          p1(adsByMonth.get(c.ky.slice(0, 7)) ?? 0, c.nmv / FX),
-                          p ? p1(adsByMonth.get(p.ky.slice(0, 7)) ?? 0, p.nmv / FX) : undefined,
+                          p1(adsGmvMaxByMonth.get(c.ky.slice(0, 7)) ?? 0, c.nmv / FX),
+                          p ? p1(adsGmvMaxByMonth.get(p.ky.slice(0, 7)) ?? 0, p.nmv / FX) : undefined,
                         )} />
                     </div>
                     <div className="note warn">
@@ -5849,8 +5889,8 @@ export default function Dashboard({
                   sub={`${n0(span.cur.sl_huy)} of ${n0(span.cur.so_luong)} pcs cancelled`} />
                 <Tile label="Ad spend" value={usd(adsSpanUsd)} unit=" USD"
                   sub="all four Roborock ad accounts" />
-                <Tile label="ATR — ad take rate" value={pct(p1(adsSpanUsd, span.cur.nmv / FX))}
-                  tone={p1(adsSpanUsd, span.cur.nmv / FX) > 25 ? 'bad' : 'ok'}
+                <Tile label="ATR — ad take rate (GMV Max)" value={pct(p1(adsSpanGmvMaxUsd, span.cur.nmv / FX))}
+                  tone={p1(adsSpanGmvMaxUsd, span.cur.nmv / FX) > 25 ? 'bad' : 'ok'}
                   sub="ad spend ÷ Seller NMV" />
                 <Tile label="Valid subsidy" value={bn(span.cur.platform_disc_chua_huy)} unit=" bn"
                   sub={`TikTok money on orders that survived · ${pct(p1(span.cur.platform_disc_chua_huy, span.cur.platform_disc))} of what was booked`} />
@@ -6530,11 +6570,11 @@ export default function Dashboard({
                 <Tile label="Product GMV Max" value={usd(adsTotals.pgm)} unit=" USD"
                   sub={`${pct(p1(adsTotals.pgm, adsTotals.cost))} of spend`} />
                 <Tile label="C-Ads and branding" value={usd(adsTotals.cads)} unit=" USD"
-                  sub={`${pct(p1(adsTotals.cads, adsTotals.cost))} of spend`} />
-                <Tile label="ATR — ad take rate" value={pct(p1(adsTotals.cost, adsTotals.nmv))}
-                  tone={p1(adsTotals.cost, adsTotals.nmv) > 25 ? 'bad' : 'ok'}
-                  sub={`ad spend ÷ Seller NMV ${usd(adsTotals.nmv)} USD`} />
-                <Tile label="Seller NMV per ad dollar" value={adsTotals.cost ? (adsTotals.nmv / adsTotals.cost).toFixed(2) : '—'}
+                  sub={`${pct(p1(adsTotals.cads, adsTotals.cost))} of spend · not in ATR`} />
+                <Tile label="ATR — ad take rate (GMV Max)" value={pct(p1(adsTotals.gmvmax, adsTotals.nmv))}
+                  tone={p1(adsTotals.gmvmax, adsTotals.nmv) > 25 ? 'bad' : 'ok'}
+                  sub={`GMV Max ${usd(adsTotals.gmvmax)} ÷ Seller NMV ${usd(adsTotals.nmv)} USD · C-Ads excluded`} />
+                <Tile label="Seller NMV per GMV Max dollar" value={adsTotals.gmvmax ? (adsTotals.nmv / adsTotals.gmvmax).toFixed(2) : '—'}
                   sub="inverse of ATR — all sales, not attributed" />
               </div>
               <div className="note warn">
@@ -6550,7 +6590,7 @@ export default function Dashboard({
             <section id="s8-2">
               <h2><span className="hno">8.2</span>Spend per day, against Seller NMV · DoD</h2>
               <p className="sub">
-                Columns split LIVE GMV Max from Product GMV Max. The red line is ATR &mdash; total
+                Columns split LIVE GMV Max from Product GMV Max. The red line is ATR &mdash; GMV Max
                 ad spend (including C-Ads) divided by that day&rsquo;s Seller NMV, on the right axis.
               </p>
               <ComboChart
@@ -6558,9 +6598,10 @@ export default function Dashboard({
                 names={['LIVE GMV Max', 'Product GMV Max']}
                 colors={['var(--c1)', 'var(--c2)']}
                 lines={[{
-                  ten: 'ATR — ad spend ÷ Seller NMV (right axis)',
+                  ten: 'ATR — GMV Max spend ÷ Seller NMV (right axis)',
                   color: 'var(--bad)', truc: 'pct',
-                  vals: adsDays.map((r) => (Number(r.nmv || 0) > 0 ? p1(Number(r.ads_cost_vnd || 0), Number(r.nmv)) : null)),
+                  vals: adsDays.map((r) => (Number(r.nmv || 0) > 0
+                    ? p1(Number(r.lgm_vnd || 0) + Number(r.pgm_vnd || 0), Number(r.nmv)) : null)),
                   showVals: true,
                   fmtVal: (v) => `${v}%`,
                 }]}
@@ -6574,7 +6615,7 @@ export default function Dashboard({
                       C-Ads {usd(Number(r.cads_usd))}<br />
                       Total spend {usd(Number(r.ads_cost_usd))}<br />
                       Seller NMV {usd(Number(r.nmv_usd))}<br />
-                      ATR {pct(p1(Number(r.ads_cost_usd), Number(r.nmv_usd)))}</>
+                      ATR (GMV Max) {pct(p1(Number(r.lgm_usd || 0) + Number(r.pgm_usd || 0), Number(r.nmv_usd)))}</>
                   )
                 }}
               />
@@ -6587,21 +6628,25 @@ export default function Dashboard({
                   <thead><tr>
                     <th>Day</th>
                     <th className="n">LGM</th><th className="n">PGM</th><th className="n">C-Ads</th>
+                    <th className="n">GMV Max</th>
                     <th className="n">Total spend</th>
-                    <th className="n">Seller NMV</th><th className="n">ATR %</th>
+                    <th className="n">Seller NMV</th>
+                    <th className="n">ATR %<div className="uhint">GMV Max</div></th>
                     <th className="n">Net pcs</th>
                   </tr></thead>
                   <tbody>
                     {adsDays.slice().reverse().map((r) => {
                       const cost = Number(r.ads_cost_usd || 0)
-                      const share = Number(r.nmv_usd || 0) > 0 ? p1(cost, Number(r.nmv_usd)) : null
+                      const gmvmax = Number(r.lgm_usd || 0) + Number(r.pgm_usd || 0)
+                      const share = Number(r.nmv_usd || 0) > 0 ? p1(gmvmax, Number(r.nmv_usd)) : null
                       return (
                         <tr key={r.ngay}>
                           <td>{ddmm(r.ngay)}</td>
                           <td className="n">{usd(Number(r.lgm_usd))}</td>
                           <td className="n">{usd(Number(r.pgm_usd))}</td>
-                          <td className="n">{usd(Number(r.cads_usd))}</td>
-                          <td className="n"><b>{usd(cost)}</b></td>
+                          <td className="n muted">{usd(Number(r.cads_usd))}</td>
+                          <td className="n"><b>{usd(gmvmax)}</b></td>
+                          <td className="n muted">{usd(cost)}</td>
                           <td className="n">{usd(Number(r.nmv_usd))}</td>
                           <td className="n">{pct(share)}</td>
                           <td className="n">{n0(Number(r.net_pcs))}</td>
@@ -6628,13 +6673,16 @@ export default function Dashboard({
                   <thead><tr>
                     <th>Month</th>
                     <th className="n">LGM</th><th className="n">PGM</th><th className="n">C-Ads</th>
+                    <th className="n">GMV Max</th>
                     <th className="n">Total spend</th>
-                    <th className="n">Seller NMV</th><th className="n">ATR %</th>
+                    <th className="n">Seller NMV</th>
+                    <th className="n">ATR %<div className="uhint">GMV Max</div></th>
                     <th className="n">LGM share</th>
                   </tr></thead>
                   <tbody>
                     {adsMonths.map((m) => {
-                      const total = m.lgm + m.pgm + m.cads
+                      const gmvmax = m.lgm + m.pgm
+                      const total = gmvmax + m.cads
                       const sale = momRows.find((r) => r.ky.slice(0, 7) === m.ky.slice(0, 7))
                       const nmvUsd = sale ? sale.nmv / FX : 0
                       return (
@@ -6642,10 +6690,11 @@ export default function Dashboard({
                           <td>{mmyy(m.ky)}</td>
                           <td className="n">{usd(m.lgm)}</td>
                           <td className="n">{usd(m.pgm)}</td>
-                          <td className="n">{usd(m.cads)}</td>
-                          <td className="n"><b>{usd(total)}</b></td>
+                          <td className="n muted">{usd(m.cads)}</td>
+                          <td className="n"><b>{usd(gmvmax)}</b></td>
+                          <td className="n muted">{usd(total)}</td>
                           <td className="n">{sale ? usd(nmvUsd) : '—'}</td>
-                          <td className="n">{nmvUsd > 0 ? pct(p1(total, nmvUsd)) : '—'}</td>
+                          <td className="n">{nmvUsd > 0 ? pct(p1(gmvmax, nmvUsd)) : '—'}</td>
                           <td className="n">{total > 0 ? pct(p1(m.lgm, total)) : '—'}</td>
                         </tr>
                       )
