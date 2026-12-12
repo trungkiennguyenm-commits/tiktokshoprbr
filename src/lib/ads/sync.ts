@@ -31,25 +31,44 @@ const ymd = ymdVN
  *   "LGMM - @tekoratech.vn - 24.09.26"      → koc @tekoratech.vn
  *   "LGMM - Roborock Official VN - RV"      → room RV
  *   "PGMA - Qrevo Edge 2 Flow [KOC] - RV"   → model "Qrevo Edge 2 Flow", room RV
+ *   "PGMA_Qrevo 2 Pro"                      → model "Qrevo 2 Pro"
+ *   "RV - Qrevo Curv 2 Pro (tROAS 50)"      → model "Qrevo Curv 2 Pro"  (chỉ PGM)
  *
  * Quy ước đặt tên do team tự thống nhất nên có thể đổi; hàm này luôn trả về
  * null thay vì đoán bừa khi không khớp, để bảng không có dữ liệu bịa.
+ *
+ * `promotionType` chỉ dùng cho nhánh cuối. Tên bắt đầu bằng mã phòng chỉ được
+ * đọc thành model khi campaign THẬT SỰ là PRODUCT_GMV_MAX — nếu không thì
+ * "RV - Robovac Live - [23]" (một campaign LGM) sẽ bị đọc thành model
+ * "Robovac Live", một model không tồn tại.
  */
-export function parseCampaignName(name: string | null | undefined) {
+export function parseCampaignName(name: string | null | undefined, promotionType?: string | null) {
   const s = (name ?? '').trim()
   if (!s) return { koc: null, model: null, room: null }
 
-  const parts = s.split('-').map((p) => p.trim()).filter(Boolean)
+  // Tài khoản VN đặt tên "PGMA_Qrevo 2 Pro" / "LGMM_@roborockmaylausan": dấu
+  // gạch dưới ngay sau tiền tố thay cho " - ". Chỉ tách dấu gạch dưới ĐẦU
+  // TIÊN, vì handle của KOC cũng chứa gạch dưới (@dinhxuanduong_88).
+  const chuan = s.replace(/^((?:PGM|LGM)[A-Z]?)_/i, '$1 - ')
+
+  const parts = chuan.split('-').map((p) => p.trim()).filter(Boolean)
   const koc = parts.find((p) => p.startsWith('@')) ?? null
 
   const last = parts[parts.length - 1] ?? ''
   const room = /^(RV|HV|[A-Z]{2,4})$/.test(last) ? last : null
 
-  // Phần giữa của tên PGMA là model, bỏ hậu tố [KOC] và các nhãn trong ngoặc.
+  // Bỏ hậu tố [KOC] và các nhãn trong ngoặc như "(tROAS 50)".
+  const sach = (t: string) => t.replace(/\[[^\]]*\]/g, '').replace(/\([^)]*\)/g, '').trim()
+
   let model: string | null = null
   if (/^PGM/i.test(parts[0] ?? '') && parts.length >= 2) {
-    const mid = parts[1].replace(/\[[^\]]*\]/g, '').trim()
-    model = mid || null
+    model = sach(parts[1]) || null
+  } else if (
+    promotionType === 'PRODUCT_GMV_MAX'
+    && /^(RV|HV|HE)$/i.test(parts[0] ?? '')
+    && parts.length >= 2
+  ) {
+    model = sach(parts[1]) || null
   }
   return { koc, model, room }
 }
@@ -104,7 +123,7 @@ export async function syncAds(days = 30): Promise<Result> {
 
         const rows = list.map((c) => {
           const name = (c.campaign_name ?? null) as string | null
-          const p = parseCampaignName(name)
+          const p = parseCampaignName(name, promo)
           promoOf.set(String(c.campaign_id), promo)
           return {
             campaign_id: String(c.campaign_id),
