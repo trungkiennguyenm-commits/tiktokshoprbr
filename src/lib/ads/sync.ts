@@ -52,7 +52,14 @@ export function parseCampaignName(name: string | null | undefined, promotionType
   const chuan = s.replace(/^((?:PGM|LGM)[A-Z]?)_/i, '$1 - ')
 
   const parts = chuan.split('-').map((p) => p.trim()).filter(Boolean)
-  const koc = parts.find((p) => p.startsWith('@')) ?? null
+
+  // Handle trong tên campaign có thể là KOC, mà cũng có thể là PHÒNG NHÀ:
+  // "LGMM_@roborockflagshipstore" là phòng Official VN, không phải creator.
+  // Bỏ sót chỗ này đã đẩy 685 triệu tiền phòng nhà sang cột KOC ở sheet 6.10
+  // (12-15/12/2026), vì v_live_lgm_daily xét "koc_handle khác null" trước
+  // mọi nhánh khác. Phòng của shop luôn mang tiền tố roborock; KOC thì không.
+  const handle = parts.find((p) => p.startsWith('@')) ?? null
+  const koc = handle && !/^@roborock/i.test(handle) ? handle : null
 
   const last = parts[parts.length - 1] ?? ''
   const room = /^(RV|HV|[A-Z]{2,4})$/.test(last) ? last : null
