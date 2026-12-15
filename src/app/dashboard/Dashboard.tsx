@@ -257,6 +257,16 @@ export type LiveLgm = { ten: string; ngay: string; lgm_vnd: number }
  *
  *  `atr` null nghĩa là KHÔNG TÍNH ĐƯỢC (phòng không có NMV), khác hẳn với 0.
  *  `lgm_vnd` 0 kèm `nmv` dương là phòng bán tự nhiên, không chạy LGM. */
+/** Một dòng = một thứ đáng lẽ phải bằng 0 mà lại khác 0.
+ *
+ *  Trong 6 tuần đã có 5 lần dữ liệu sai IM LẶNG: tiền LGM rơi vào
+ *  '(chưa gắn)' rồi bị bỏ qua, model PGM không đọc được, handle phòng nhà bị
+ *  đọc thành KOC. Lần nào cũng chỉ lộ ra vì tình cờ có người nhìn đúng ô đó.
+ *  Bảng này biến những lỗi đó thành thứ nhìn thấy được ngay khi mở trang. */
+export type CanhBao = {
+  thu_tu: number; muc_do: string; hang_muc: string; chi_tiet: string; y_nghia: string
+}
+
 export type PhongAtr = {
   phong: string; nhom: string; thang: string
   lgm_vnd: number; nmv: number; pcs: number
@@ -343,6 +353,7 @@ type Props = {
   modelBand: ModelBand[]
   huyPhong: HuyPhong[]
   phongAtr: PhongAtr[]
+  canhBao: CanhBao[]
   /* huyChiTiet, huyModel, videoThang, productKenh KHONG o day: bon nguon
      nay nang 15,9 MB trong tong 21,6 MB cua trang, va moi cai chi duoc doc
      trong dung mot sheet. Chung duoc tai qua /api/data/<khoa> khi sheet do
@@ -2308,7 +2319,7 @@ export default function Dashboard({
   adsVs, adsMonthly, adsCampaigns,
   liveDaily, liveMonthly, liveRooms, liveSessions, liveLgm, kenhMonthly, kenhDaily, kenhSku,
   campTong, campMatrix, hanhTrinh, transitModel, liveOverview, adsObjective, adsObjectiveDay,
-  huyAffiliate, modelBand, huyPhong, phongAtr,
+  huyAffiliate, modelBand, huyPhong, phongAtr, canhBao,
 }: Props) {
   /* Chiều cao dải lọc dính. Đo thật thay vì đặt hằng số, vì nó đổi theo độ
      rộng màn hình và theo dòng "Showing:" của từng sheet — đặt sai thì thanh
@@ -5447,6 +5458,23 @@ export default function Dashboard({
         </nav>
 
         <main className="main">
+
+        {/* Dải cảnh báo — cố ý đặt ngoài mọi khối {sec === ...} để nó hiện ở
+            MỌI sheet. Lỗi dữ liệu không chờ người dùng mở đúng trang. */}
+        {canhBao.length > 0 && (
+          <div className={`note ${canhBao.some((c) => c.muc_do === 'nang') ? 'hot' : 'warn'}`}
+            style={{ marginTop: 0, marginBottom: 22 }}>
+            <b>Dữ liệu cần xem lại — {canhBao.length} mục.</b>
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+              {canhBao.map((c) => (
+                <li key={c.hang_muc} style={{ marginBottom: 4 }}>
+                  <b>{c.hang_muc}:</b> {c.chi_tiet}
+                  <span className="muted"> &mdash; {c.y_nghia}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* ====================== SUMMARY ====================== */}
         {sec === 'Summary' && (
